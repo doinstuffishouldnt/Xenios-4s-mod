@@ -316,6 +316,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: main
+          token: ${{ secrets.XENIOS_PUBLISH_TOKEN || github.token }}
 
       - name: Verify and download requested build artifact
         env:
@@ -417,7 +418,7 @@ jobs:
 
       - name: Publish the IPA as a GitHub release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.XENIOS_PUBLISH_TOKEN || github.token }}
         shell: bash
         run: |
           set -euo pipefail
