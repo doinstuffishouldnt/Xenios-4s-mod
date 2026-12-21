@@ -1,0 +1,29 @@
+{
+  "name": "XeniOS 4S Mod",
+  "identifier": "com.xenios.iphone4spreview.source",
+  "sourceURL": "https://raw.githubusercontent.com/doinstuffishouldnt/Xenios-4s-mod/main/apps.json",
+  "iconURL": "https://raw.githubusercontent.com/xenios-jp/XeniOS/ab7a8608fc9953f947c94114650cd7b50df20c10/assets/apple/xenios-readme-icon.png",
+  "apps": [
+    {
+      "name": "XeniOS 4S Preview",
+      "bundleIdentifier": "com.xenios.iphone4spreview",
+      "developerName": "XeniOS contributors; unofficial viewport mod",
+      "subtitle": "iPhone 4S physical-size gameplay preview",
+      "localizedDescription": "Experimental, unofficial Xbox 360 emulator build from XeniOS source. No games included.",
+      "iconURL": "https://raw.githubusercontent.com/xenios-jp/XeniOS/ab7a8608fc9953f947c94114650cd7b50df20c10/assets/apple/xenios-readme-icon.png",
+      "versions": [
+        {
+          "version": "2.4.5",
+          "buildVersion": "12570",
+          "date": "2026-12-21T02:45:33Z",
+          "localizedDescription": "Unofficial XeniOS with the centered iPhone 4S preview mode.",
+          "downloadURL": "https://github.com/doinstuffishouldnt/Xenios-4s-mod/releases/download/build-50716464754-1/XeniOS-4S.ipa",
+          "size": 46835943,
+          "sha256": "657ce85c7ee76dc5874b1bace72e71fc1d2b8210918c40fd0b2eab68e7a6369d",
+          "minOSVersion": "26.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
