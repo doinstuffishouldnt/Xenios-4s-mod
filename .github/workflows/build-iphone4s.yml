@@ -299,12 +299,12 @@ jobs:
     needs: build-ios
     if: >-
       always() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Enable BariStore publishing and publish existing build 50716464754') &&
+      (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish existing XeniOS IPA using configured repository secret 50716464754') &&
       (needs.build-ios.result == 'success' ||
        (needs.build-ios.result == 'skipped' &&
         (inputs.existing_run_id != '' ||
          (github.event_name == 'push' &&
-          github.event.head_commit.message == 'Enable BariStore publishing and publish existing build 50716464754'))))
+          github.event.head_commit.message == 'Publish existing XeniOS IPA using configured repository secret 50716464754'))))
     runs-on: ubuntu-latest
     permissions:
       contents: write
