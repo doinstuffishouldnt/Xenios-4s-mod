@@ -1,0 +1,281 @@
+# Unofficial, self-built XeniOS iPhone 4S viewport preview.
+# Build steps adapted from the XeniOS BSD-3-Clause licensed workflow:
+# https://github.com/xenios-jp/XeniOS/blob/ab7a8608fc9953f947c94114650cd7b50df20c10/.github/workflows/apple-publish.yml
+# License: https://github.com/xenios-jp/XeniOS/blob/ab7a8608fc9953f947c94114650cd7b50df20c10/LICENSE
+name: Build XeniOS iPhone 4S Preview
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build iPhone IPA
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Check out verified upstream source
+        uses: actions/checkout@v4
+        with:
+          repository: xenios-jp/XeniOS
+          ref: ab7a8608fc9953f947c94114650cd7b50df20c10
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Apply iPhone 4S preview patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/iphone4s.patch" <<'PATCH_EOF'
+          diff --git a/src/xenia/ui/ios/app/ios_main_view_controller.mm b/src/xenia/ui/ios/app/ios_main_view_controller.mm
+          index bbe6377..e1a16b9 100644
+          --- a/src/xenia/ui/ios/app/ios_main_view_controller.mm
+          +++ b/src/xenia/ui/ios/app/ios_main_view_controller.mm
+          @@ -141,6 +141,10 @@ DECLARE_bool(ios_touch_overlay);
+           DECLARE_bool(present_letterbox);
+           DECLARE_path(cache_root);
+           
+          +DEFINE_bool(ios_iphone4s_preview, false,
+          +            "Center a 1355x762 physical-pixel gameplay view on the phone in landscape.",
+          +            "iOS");
+          +
+           using xe::ui::ApplyIOSCompatibilityDataToDiscoveredGames;
+           using xe::ui::BuildDiscoveredGameFromPath;
+           using xe::ui::ExtractLaunchPathFromExternalURL;
+          @@ -7205,11 +7209,15 @@ static constexpr NSUInteger kXeniaIOSTouchLayoutURLMaxLength = 2048;
+             const CGFloat guest_aspect = [self currentGuestDisplayAspectRatio];
+             const CGFloat parent_aspect = parent.size.width / MAX(parent.size.height, 1.0);
+             const BOOL upright_device = !on_external_display && parent.size.height >= parent.size.width;
+          +  const BOOL iphone4s_preview =
+          +      cvars::ios_iphone4s_preview && !on_external_display && !upright_device &&
+          +      !xe_host_is_mac() && self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+             if (self.appContext) {
+               // Screen-fill patches fit the game to this area, unless the user chose the game's own
+               // 16:9 picture for this way of holding the device. Upright, to the height the user chose.
+               const BOOL fill =
+          -        on_external_display || XeniaIOSScreenFillEnabled(parent.size.height >= parent.size.width);
+          +        !iphone4s_preview &&
+          +        (on_external_display || XeniaIOSScreenFillEnabled(parent.size.height >= parent.size.width));
+               CGFloat fill_aspect = parent_aspect;
+               if (upright_device) {
+                 // Until the user drags the picture to a height of their own: down to the touch controls
+          @@ -7234,14 +7242,16 @@ static constexpr NSUInteger kXeniaIOSTouchLayoutURLMaxLength = 2048;
+             // to the screen has no use: on an upright screen, where a 16:9 picture would be stretched to
+             // two and a half times its height or cropped to a strip, and for a game that fills the
+             // screen by itself, whose Fill / 16:9 switch decides.
+          -  if (upright_device || (self.appContext && self.appContext->IsScreenFillAvailable())) {
+          +  if (iphone4s_preview || upright_device ||
+          +      (self.appContext && self.appContext->IsScreenFillAvailable())) {
+               mode = XeniaIOSWindowScalingModeFit;
+             }
+             if (mode == XeniaIOSWindowScalingModeStretch && [self isPresentLetterboxEnabled]) {
+               [self setPresentLetterboxEnabled:NO];
+             }
+             self.metalView.xeniaDrawableAspectRatio =
+          -      mode == XeniaIOSWindowScalingModeStretch ? parent_aspect : guest_aspect;
+          +      iphone4s_preview ? 16.0 / 9.0
+          +                       : (mode == XeniaIOSWindowScalingModeStretch ? parent_aspect : guest_aspect);
+             // Upright, a picture that does not fill the screen sits at the top, under the status area:
+             // the built-in touch layouts keep their upright controls in the lower half. The user's own
+             // placement of the picture wins. For the device screen only.
+          @@ -7259,6 +7269,27 @@ static constexpr NSUInteger kXeniaIOSTouchLayoutURLMaxLength = 2048;
+                 parent, guest_aspect, mode,
+                 on_external_display ? CGPointZero : XeniaIOSCurrentPortraitWindowOffset());
+           
+          +  if (iphone4s_preview) {
+          +    // UIKit frames use points, not the panel's physical pixels.
+          +    UIScreen* screen = self.view.window.windowScene.screen;
+          +    CGFloat native_scale = screen ? screen.nativeScale : self.metalView.contentScaleFactor;
+          +    if (native_scale <= 0.0) {
+          +      native_scale = 1.0;
+          +    }
+          +    const CGFloat width = 1355.0 / native_scale;
+          +    const CGFloat height = 762.0 / native_scale;
+          +    // Never overflow a smaller iPhone's landscape view.
+          +    const CGFloat fit = MIN(1.0, MIN(parent.size.width / width, parent.size.height / height));
+          +    const CGFloat fitted_width = width * fit;
+          +    const CGFloat fitted_height = height * fit;
+          +    frame = CGRectMake(
+          +        parent.origin.x + std::floor((parent.size.width - fitted_width) * native_scale * 0.5) /
+          +                              native_scale,
+          +        parent.origin.y + std::floor((parent.size.height - fitted_height) * native_scale * 0.5) /
+          +                              native_scale,
+          +        fitted_width, fitted_height);
+          +  }
+          +
+             if (!CGRectEqualToRect(self.metalView.frame, frame)) {
+               self.metalView.frame = frame;
+             }
+          @@ -7277,7 +7308,11 @@ static constexpr NSUInteger kXeniaIOSTouchLayoutURLMaxLength = 2048;
+             // picture isn't upscaled.
+             CGFloat drawable_height = 0.0;
+             const CGFloat visible_height = MIN(frame.size.height, parent.size.height);
+          -  if (on_external_display) {
+          +  if (iphone4s_preview) {
+          +    // At 16:9 the fixed-drawable helper rounds 762 rows to 1355 columns.
+          +    // Keep metal_presenter_use_backing_scale=false for a 1x drawable.
+          +    drawable_height = 762.0;
+          +  } else if (on_external_display) {
+               UIScreen* screen = host.window.windowScene.screen;
+               const CGFloat scale = screen ? screen.nativeScale : 1.0;
+               drawable_height = MIN(MAX(std::round(visible_height * scale), 720.0), 2160.0);
+          PATCH_EOF
+          git apply --check "$RUNNER_TEMP/iphone4s.patch"
+          git apply "$RUNNER_TEMP/iphone4s.patch"
+
+      - name: Select Xcode 27
+        id: xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "${xcode}" ]; then
+            echo "::error::No Xcode 27 on this runner:"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          sudo xcode-select -s "${xcode}"
+          xcodebuild -version
+          # Runner images roll out unevenly, so a job can get an older Xcode;
+          # its compiler cache only serves the same Xcode build.
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Install Metal Toolchain
+        # Apple's MobileAsset catalog fetch is flaky; retry with backoff.
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if sudo xcodebuild -downloadComponent MetalToolchain; then
+              exit 0
+            fi
+            if [ $attempt -lt 5 ]; then
+              delay=$((attempt * 30))
+              echo "::warning::MetalToolchain download attempt $attempt failed; retrying in ${delay}s"
+              sleep $delay
+            fi
+          done
+          echo "::error::MetalToolchain download failed after 5 attempts"
+          exit 1
+
+      - name: Cache Slang
+        id: cache-slang
+        uses: actions/cache@v4
+        with:
+          path: .slang
+          # Keep in sync with SLANG_VERSION in xenia-build.py.
+          key: ${{ runner.os }}-${{ runner.arch }}-slang-2026.8
+
+      - name: Download Slang
+        if: steps.cache-slang.outputs.cache-hit != 'true'
+        run: ./xenia-build.py slang
+
+      - uses: ./.github/actions/apple-dependencies
+
+      # Compiled objects and ThinLTO code from the last run on this branch, so a
+      # release rebuilds only what changed. Both are keyed by content, never by time.
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ccache
+            .lto-cache
+          key: ${{ github.job }}-ccache-${{ steps.xcode.outputs.build }}-${{ github.sha }}
+          restore-keys: ${{ github.job }}-ccache-${{ steps.xcode.outputs.build }}-
+
+      - name: Set up the compiler cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ccache >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ccache
+          {
+            echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache"
+            echo "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime,modules,clang_index_store"
+            echo "CCACHE_MAXSIZE=4G"
+            for lang in C CXX OBJC OBJCXX; do echo "CMAKE_${lang}_COMPILER_LAUNCHER=ccache"; done
+          } >> "$GITHUB_ENV"
+          mkdir -p .lto-cache
+          CCACHE_DIR="${GITHUB_WORKSPACE}/.ccache" ccache -z
+
+      # The shader tool is rebuilt only when what it is built from changes: its
+      # source, the build files, glslang and SPIRV-Tools, and Xcode.
+      - name: Key the host shader tool
+        id: host-tool-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$({ xcodebuild -version; cmake --version; git ls-tree HEAD third_party/glslang third_party/SPIRV-Tools third_party/SPIRV-Headers;
+                   cat tools/build/shader_cc.cc CMakeLists.txt third_party/CMakeLists.txt cmake/*.cmake; } | shasum -a 256 | cut -c1-40)"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the host shader tool
+        uses: actions/cache@v4
+        with:
+          path: host-tool
+          key: host-shader-cc-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tool-key.outputs.key }}
+
+      - name: Build the host shader tool
+        # The iOS build runs a native macOS xenia-shader-cc from this revision.
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool=host-tool/xenia-shader-cc
+          if [ ! -x "${tool}" ]; then
+            cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-host --target xenia-shader-cc
+            built="$(find build-host -type f -name xenia-shader-cc -perm -u+x -print -quit)"
+            [ -n "${built}" ] || { echo "::error::xenia-shader-cc was not built"; exit 1; }
+            mkdir -p host-tool && cp "${built}" "${tool}"
+          fi
+          echo "XENIA_SHADER_CC=${GITHUB_WORKSPACE}/${tool}" >> "$GITHUB_ENV"
+
+      - name: Restore compiled Metal headers
+        id: metal-headers
+        uses: ./.github/actions/apple-shaders
+        with:
+          build-dir: build-ios
+
+      - name: Configure the iOS build
+        env:
+          XENIA_CI_METAL_CACHE_HIT: ${{ steps.metal-headers.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # ThinLTO's object files carry the line tables the crash symbols are made
+          # from (the Release build already has -g); ld64 deletes them after the
+          # link unless told where to keep them, and dsymutil finds none then.
+          mkdir -p build-ios/lto-objects
+          cmake -S . -B build-ios -G "Ninja Multi-Config" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-object_path_lto,${GITHUB_WORKSPACE}/build-ios/lto-objects -Wl,-cache_path_lto,${GITHUB_WORKSPACE}/.lto-cache" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
+            -DCMAKE_CONFIGURATION_TYPES=Release \
+            -DXENIA_BUILD_IOS_TRACE_APP=OFF \
+            -DXENIA_IOS_COMPATIBILITY_DATA_DIR="${GITHUB_WORKSPACE}/build/data_repos/game-compatibility" \
+            -DXENIA_IOS_HOST_SHADER_COMPILER="${XENIA_SHADER_CC}"
+
+      - name: Build and package the unofficial IPA
+        shell: bash
+        env:
+          XENIOS_SKIP_SYMBOLS: "1"
+        run: |
+          set -euo pipefail
+          ./tools/build_apple_release.sh \
+            --ios-build-dir build-ios \
+            --out scratch/artifacts \
+            --channel preview \
+            --stage alpha \
+            --ios-bundle-id com.xenios.iphone4spreview
+          test -f scratch/artifacts/xenios_ios_iphone_ipad.ipa
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: xenios-iphone4s-preview
+          path: scratch/artifacts/xenios_ios_iphone_ipad.ipa
+          if-no-files-found: error
+          retention-days: 7
