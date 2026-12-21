@@ -299,12 +299,12 @@ jobs:
     needs: build-ios
     if: >-
       always() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish existing XeniOS IPA using configured repository secret 50716464754') &&
+      (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Retry XeniOS publication with publishing credential isolated from checkout 50716464754') &&
       (needs.build-ios.result == 'success' ||
        (needs.build-ios.result == 'skipped' &&
         (inputs.existing_run_id != '' ||
          (github.event_name == 'push' &&
-          github.event.head_commit.message == 'Publish existing XeniOS IPA using configured repository secret 50716464754'))))
+          github.event.head_commit.message == 'Retry XeniOS publication with publishing credential isolated from checkout 50716464754'))))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -316,7 +316,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: main
-          token: ${{ secrets.XENIOS_PUBLISH_TOKEN || github.token }}
 
       - name: Verify and download requested build artifact
         env:
@@ -422,6 +421,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
           curl -fsSL "https://raw.githubusercontent.com/xenios-jp/XeniOS/ab7a8608fc9953f947c94114650cd7b50df20c10/LICENSE" \
             -o "$RUNNER_TEMP/LICENSE.ipa.txt"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -435,14 +435,23 @@ jobs:
 
       - name: Publish the BariStore source on main
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.XENIOS_PUBLISH_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          cp "$RUNNER_TEMP/apps.json" apps.json
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Publish XeniOS 4S source for $RELEASE_TAG"
-            git push origin HEAD:main
+          if ! cmp -s "$RUNNER_TEMP/apps.json" apps.json; then
+            python3 - <<'PYTHON'
+          import base64, json, os, pathlib, subprocess
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          payload = {
+              "message": "Publish XeniOS 4S source for " + os.environ["RELEASE_TAG"],
+              "branch": "main",
+              "content": base64.b64encode((root / "apps.json").read_bytes()).decode("ascii"),
+          }
+          if pathlib.Path("apps.json").exists():
+              payload["sha"] = subprocess.check_output(["git", "rev-parse", "HEAD:apps.json"], text=True).strip()
+          (root / "source-payload.json").write_text(json.dumps(payload))
+          PYTHON
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/apps.json" --input "$RUNNER_TEMP/source-payload.json" --jq '.commit.sha'
           fi
           echo "BariStore source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/apps.json" >> "$GITHUB_STEP_SUMMARY"
