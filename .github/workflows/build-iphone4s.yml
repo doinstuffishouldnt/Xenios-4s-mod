@@ -4,7 +4,17 @@
 # License: https://github.com/xenios-jp/XeniOS/blob/ab7a8608fc9953f947c94114650cd7b50df20c10/LICENSE
 name: Build XeniOS iPhone 4S Preview
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-iphone4s.yml'
   workflow_dispatch:
+    inputs:
+      existing_run_id:
+        description: "Existing successful build run ID (leave empty to build a new IPA)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -12,11 +22,14 @@ permissions:
 jobs:
   build-ios:
     name: Build iPhone IPA
+    if: github.event_name == 'workflow_dispatch' && inputs.existing_run_id == ''
+    permissions:
+      contents: read
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
       - name: Check out verified upstream source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: xenios-jp/XeniOS
           ref: ab7a8608fc9953f947c94114650cd7b50df20c10
@@ -160,7 +173,7 @@ jobs:
 
       - name: Cache Slang
         id: cache-slang
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .slang
           # Keep in sync with SLANG_VERSION in xenia-build.py.
@@ -175,7 +188,7 @@ jobs:
       # Compiled objects and ThinLTO code from the last run on this branch, so a
       # release rebuilds only what changed. Both are keyed by content, never by time.
       - name: Restore the compiler cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             .ccache
@@ -211,7 +224,7 @@ jobs:
           echo "key=${key}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the host shader tool
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: host-tool
           key: host-shader-cc-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tool-key.outputs.key }}
@@ -269,13 +282,166 @@ jobs:
             --out scratch/artifacts \
             --channel preview \
             --stage alpha \
+            --version "2.4.$((100 + GITHUB_RUN_NUMBER))" \
             --ios-bundle-id com.xenios.iphone4spreview
           test -f scratch/artifacts/xenios_ios_iphone_ipad.ipa
 
       - name: Upload the IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xenios-iphone4s-preview
           path: scratch/artifacts/xenios_ios_iphone_ipad.ipa
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish IPA and BariStore source
+    needs: build-ios
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Enable BariStore publishing and publish existing build 50716464754') &&
+      (needs.build-ios.result == 'success' ||
+       (needs.build-ios.result == 'skipped' &&
+        (inputs.existing_run_id != '' ||
+         (github.event_name == 'push' &&
+          github.event.head_commit.message == 'Enable BariStore publishing and publish existing build 50716464754'))))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: xenios-bari-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Verify and download requested build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event_name == 'push' && '50716464754' || inputs.existing_run_id || github.run_id }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e --arg self "$CURRENT_RUN_ID" --arg run "$RUN_ID" '
+            .head_branch == "main" and
+            .path == ".github/workflows/build-iphone4s.yml" and
+            ($run == $self or .conclusion == "success")
+          ' "$RUNNER_TEMP/run.json" > /dev/null
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name xenios-iphone4s-preview --dir "$RUNNER_TEMP/xenios-artifact"
+          mv "$RUNNER_TEMP/xenios-artifact/xenios_ios_iphone_ipad.ipa" "$RUNNER_TEMP/XeniOS-4S.ipa"
+          echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          echo "RUN_ATTEMPT=$(jq -r .run_attempt "$RUNNER_TEMP/run.json")" >> "$GITHUB_ENV"
+          echo "RUN_SHA=$(jq -r .head_sha "$RUNNER_TEMP/run.json")" >> "$GITHUB_ENV"
+          echo "RUN_DATE=$(jq -r .created_at "$RUNNER_TEMP/run.json")" >> "$GITHUB_ENV"
+
+      - name: Generate source from the IPA's actual metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib, json, os, pathlib, plistlib, re, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          ipa = root / "XeniOS-4S.ipa"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run, attempt = os.environ["RUN_ID"], os.environ["RUN_ATTEMPT"]
+          tag = f"build-{run}-{attempt}"
+          icon = ("https://raw.githubusercontent.com/xenios-jp/XeniOS/"
+                  "ab7a8608fc9953f947c94114650cd7b50df20c10/assets/apple/xenios-readme-icon.png")
+          with zipfile.ZipFile(ipa) as z:
+              names = [n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
+              if len(names) != 1:
+                  raise ValueError("IPA must contain exactly one main app Info.plist")
+              info = plistlib.loads(z.read(names[0]))
+          bundle = info["CFBundleIdentifier"]
+          if bundle != "com.xenios.iphone4spreview":
+              raise ValueError(f"Unexpected bundle identifier: {bundle}")
+          version = str(info["CFBundleShortVersionString"])
+          build = str(info["CFBundleVersion"])
+          with ipa.open("rb") as f:
+              sha = hashlib.file_digest(f, "sha256").hexdigest()
+          entry = {
+              "version": version,
+              "buildVersion": build,
+              "date": os.environ["RUN_DATE"],
+              "localizedDescription": "Unofficial XeniOS with the centered iPhone 4S preview mode.",
+              "downloadURL": f"https://github.com/{repo}/releases/download/{tag}/XeniOS-4S.ipa",
+              "size": ipa.stat().st_size,
+              "sha256": sha,
+              "minOSVersion": str(info.get("MinimumOSVersion", "26.0")),
+          }
+          app = {
+              "name": "XeniOS 4S Preview",
+              "bundleIdentifier": bundle,
+              "developerName": "XeniOS contributors; unofficial viewport mod",
+              "subtitle": "iPhone 4S physical-size gameplay preview",
+              "localizedDescription": "Experimental, unofficial Xbox 360 emulator build from XeniOS source. No games included.",
+              "iconURL": icon,
+              "versions": [entry],
+          }
+          doc = {
+              "name": "XeniOS 4S Mod",
+              "identifier": "com.xenios.iphone4spreview.source",
+              "sourceURL": f"https://raw.githubusercontent.com/{repo}/main/apps.json",
+              "iconURL": icon,
+              "apps": [app],
+              "news": [],
+          }
+          # Do not replace the latest source with an earlier historical build.
+          old = pathlib.Path("apps.json")
+          if old.exists():
+              previous = json.loads(old.read_text())["apps"][0]["versions"]
+              if previous:
+                  prev = previous[0]
+                  pattern = r"/releases/download/build-(\d+)-(\d+)/"
+                  match = re.search(pattern, prev["downloadURL"])
+                  if match and tuple(map(int, match.groups())) > (int(run), int(attempt)):
+                      raise ValueError("An even newer build is published; refusing to roll back the source.")
+                  app["versions"] += [v for v in previous
+                                      if (v["version"], v.get("buildVersion")) != (version, build)]
+          (root / "apps.json").write_text(json.dumps(doc, indent=2) + "\n")
+          (root / "release-notes.md").write_text(
+              f"Unofficial experimental XeniOS 4S viewport mod, version {version} (build {build}).\n\n"
+              "No games included. Source: https://github.com/xenios-jp/XeniOS/tree/ab7a8608fc9953f947c94114650cd7b50df20c10 ; "
+              f"viewport patch in https://github.com/{repo}/blob/main/.github/workflows/build-iphone4s.yml .\n"
+              "XeniOS is BSD-3-Clause licensed; see attached LICENSE.ipa.txt. Not endorsed by the upstream project.\n")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              print(f"RELEASE_TAG={tag}", file=f)
+              print(f"IPA_VERSION={version}", file=f)
+          PYTHON
+
+      - name: Publish the IPA as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/xenios-jp/XeniOS/ab7a8608fc9953f947c94114650cd7b50df20c10/LICENSE" \
+            -o "$RUNNER_TEMP/LICENSE.ipa.txt"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -Fxq "XeniOS-4S.ipa"
+          else
+            gh release create "$RELEASE_TAG" "$RUNNER_TEMP/XeniOS-4S.ipa" "$RUNNER_TEMP/LICENSE.ipa.txt" \
+              --repo "$GITHUB_REPOSITORY" --target "$RUN_SHA" --title "XeniOS 4S Preview $IPA_VERSION" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
+          fi
+
+      - name: Publish the BariStore source on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/apps.json" apps.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish XeniOS 4S source for $RELEASE_TAG"
+            git push origin HEAD:main
+          fi
+          echo "BariStore source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/apps.json" >> "$GITHUB_STEP_SUMMARY"
