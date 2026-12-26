@@ -33,6 +33,16 @@
       "iconURL": "https://raw.githubusercontent.com/doinstuffishouldnt/Xenios-4s-mod/main/scaryoke-icon.png",
       "versions": [
         {
+          "version": "0.3.18",
+          "buildVersion": "18",
+          "date": "2026-12-26T20:00:53Z",
+          "localizedDescription": "Latest 3D prototype build.",
+          "downloadURL": "https://github.com/doinstuffishouldnt/Xenios-4s-mod/releases/download/scaryoke-v0.3.18-1/ScaryOke-v0.3.18.ipa",
+          "size": 47332,
+          "sha256": "15542f2df9b6b07dc77dc24e18c027780506e30a2265f90787d26bc48d7ae2b8",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.3.17",
           "buildVersion": "17",
           "date": "2026-12-26T19:55:12Z",
