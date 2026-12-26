@@ -23,6 +23,26 @@
           "minOSVersion": "26.0"
         }
       ]
+    },
+    {
+      "name": "Gravity Falls: Scary-oke",
+      "bundleIdentifier": "com.fanprototype.scaryoke",
+      "developerName": "Unofficial fan prototype",
+      "subtitle": "3D adventure prototype",
+      "localizedDescription": "Unofficial Gravity Falls fan game.",
+      "iconURL": "https://raw.githubusercontent.com/doinstuffishouldnt/Xenios-4s-mod/main/scaryoke-icon.png",
+      "versions": [
+        {
+          "version": "0.3.17",
+          "buildVersion": "17",
+          "date": "2026-12-26T19:55:12Z",
+          "localizedDescription": "Latest 3D prototype build.",
+          "downloadURL": "https://github.com/doinstuffishouldnt/Xenios-4s-mod/releases/download/scaryoke-v0.3.17-1/ScaryOke-v0.3.17.ipa",
+          "size": 45950,
+          "sha256": "6dfa08d7e0566f9b1929c6d6bfb76dd548022de756ce67bd2188c091a6c950e7",
+          "minOSVersion": "15.0"
+        }
+      ]
     }
   ],
   "news": []
